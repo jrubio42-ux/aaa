@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>¿Quieres Arruncharte Conmigo?</title>
+  <style>
+    :root{
+      --bg:#acacac;
+      --yes:#4CAF50;
+      --no:#f44336;
+      --radius:8px;
+      --gap:20px;
+    }
+
+    /* General layout */
+    html,body{
+      height:100%;
+      margin:0;
+    }
+    body{
+      display:flex;
+      flex-direction:column;
+      justify-content:center;
+      align-items:center;
+      min-height:100vh;
+      font-family:Arial,Helvetica,sans-serif;
+      background-color:var(--bg);
+      color:#222;
+      text-align:center;
+      padding:20px;
+      box-sizing:border-box;
+    }
+
+    h1{ margin:0 0 32px 0; font-size:1.6rem; color:#333; }
+
+    .buttons-container{
+      display:inline-flex;
+      align-items:center;
+      gap:var(--gap);
+      position:relative;
+      min-width:260px; /* ensure space on small screens */
+    }
+
+    button{
+      -webkit-tap-highlight-color: transparent;
+      padding:12px 24px;
+      border:none;
+      border-radius:var(--radius);
+      cursor:pointer;
+      font-weight:700;
+      font-size:1rem;
+      transition:transform 240ms ease, box-shadow 240ms ease;
+      user-select:none;
+      touch-action:manipulation;
+    }
+
+    button:focus{ outline:3px solid rgba(0,0,0,0.12); outline-offset:3px; }
+
+    #yesBtn{
+      background-color:var(--yes);
+      color:white;
+      min-width:140px;
+      --scale:1;
+      transform:scale(var(--scale));
+    }
+
+    /* We'll apply a CSS variable to animate scaling smoothly */
+    .grow{ --scale:1.2; }
+
+    #noBtn{
+      background-color:var(--no);
+      color:white;
+      position:absolute;
+      left:calc(100% + var(--gap));
+      top:0;
+      transform:translateX(-50%);
+      min-width:120px;
+    }
+
+    /* Second screen */
+    .second-screen{
+      display:none;
+      position:fixed;
+      inset:0;
+      background-size:cover;
+      background-position:center;
+      color:white;
+      text-shadow:2px 2px 4px rgba(0,0,0,0.7);
+      align-items:center;
+      justify-content:center;
+      padding:20px;
+      box-sizing:border-box;
+      z-index:40;
+    }
+    .second-screen .inner{
+      background:rgba(0,0,0,0.45);
+      padding:18px 24px;
+      border-radius:10px;
+      max-width:900px;
+    }
+    .second-screen h2{ margin:0; font-size:clamp(1.25rem,3vw,2.5rem); }
+
+    /* Respect reduced motion */
+    @media (prefers-reduced-motion: reduce){
+      button, #yesBtn, #noBtn { transition:none; }
+    }
+
+    /* Small screens: stack buttons to avoid overlap */
+    @media (max-width:420px){
+      .buttons-container{
+        flex-direction:column;
+        gap:12px;
+      }
+      #noBtn{ position:static; transform:none; left:auto; top:auto; }
+    }
+  </style>
+</head>
+<body>
+  <main id="mainScreen" aria-labelledby="title">
+    <h1 id="title">¿Quieres arruncharte conmigo? 🤗</h1>
+
+    <div class="buttons-container" id="buttonsContainer" aria-hidden="false">
+      <button id="yesBtn" type="button" aria-label="Sí, acepto">Sí ❤️</button>
+      <button id="noBtn" type="button" aria-label="No, gracias">No 💔</button>
+    </div>
+  </main>
+
+  <div id="confirmScreen" class="second-screen" role="dialog" aria-modal="true" aria-labelledby="confirmationText" tabindex="-1">
+    <div class="inner">
+      <h2 id="confirmationText" aria-live="polite"></h2>
+    </div>
+  </div>
+
+  <script>
+    (function(){
+      const yesBtn = document.getElementById('yesBtn');
+      const noBtn  = document.getElementById('noBtn');
+      const mainScreen = document.getElementById('mainScreen');
+      const confirmScreen = document.getElementById('confirmScreen');
+      const confirmationText = document.getElementById('confirmationText');
+      const buttonsContainer = document.getElementById('buttonsContainer');
+
+      // Config
+      const MAX_OFFSET = 160; // px max horizontal movement from initial X
+      const VERT_RANGE = 60;  // px vertical movement range
+      const SCALE_STEP = 0.08; // per reject/click
+      let currentScale = 1;
+
+      // Preload confirmation image (adjust path if necessary)
+      const confirmImage = new Image();
+      confirmImage.src = 'img/pug.jpg';
+
+      // Utility: get container bounds for limiting movement
+      function getContainerRect(){
+        return buttonsContainer.getBoundingClientRect();
+      }
+
+      // Place 'no' button to the right of 'yes' on load (unless small screen)
+      function initialPositionNoBtn(){
+        const containerRect = getContainerRect();
+        const yesRect = yesBtn.getBoundingClientRect();
+
+        // If narrow viewport, keep normal flow (stacked handled by CSS)
+        if(window.matchMedia('(max-width:420px)').matches){
+          noBtn.style.position = 'static';
+          noBtn.style.left = '';
+          noBtn.style.top = '';
+          noBtn.style.transform = '';
+          return;
+        }
+
+        noBtn.style.position = 'absolute';
+        noBtn.style.top = '0px';
+
+        // Compute left relative to container so it sits after yes button
+        const leftWithin = (yesRect.right - containerRect.left) + 18; // 18px gap
+        noBtn.style.left = `${leftWithin}px`;
+        noBtn.style.transform = 'translateX(-50%)';
+      }
+
+      // Move button to a new safe random position inside container
+      function moveButtonSafely(btn){
+        const containerRect = getContainerRect();
+        const btnRect = btn.getBoundingClientRect();
+
+        // Available horizontal space inside container
+        const minX = 0 + btnRect.width/2;
+        const maxX = containerRect.width - btnRect.width/2;
+
+        // Start from center-ish and pick a newX within a restricted range
+        const centerX = containerRect.width / 2;
+        // Limit random offset so button doesn't jump too far
+        const offset = (Math.random() * 2 - 1) * MAX_OFFSET;
+        let targetX = centerX + offset;
+
+        // Clamp
+        targetX = Math.max(minX, Math.min(maxX, targetX));
+
+        // Vertical: small shift
+        const maxTop = Math.max(0, Math.min(containerRect.height - btnRect.height, VERT_RANGE));
+        const targetY = Math.random() * maxTop;
+
+        // Apply position (use left in px relative to container)
+        btn.style.left = `${targetX}px`;
+        btn.style.top  = `${targetY}px`;
+        btn.style.transform = 'translateX(-50%)';
+      }
+
+      // When user clicks 'No' (or triggers via keyboard/touch), move button and slightly grow Yes
+      function handleReject(e){
+        // prevent default activation behavior (if keyboard)
+        if(e) e.preventDefault && e.preventDefault();
+
+        // Grow yes button smoothly by toggling CSS variable scale
+        currentScale = Math.min(2.0, currentScale + SCALE_STEP * 3); // amplify a bit
+        yesBtn.style.setProperty('--scale', currentScale.toString());
+        yesBtn.classList.add('grow');
+
+        // Move No button safely
+        moveButtonSafely(noBtn);
+
+        // For small screens, briefly add a subtle vibration (if supported)
+        if(navigator.vibrate) navigator.vibrate(30);
+      }
+
+      // Accept action: show confirmation screen
+      function handleAccept(e){
+        if(e) e.preventDefault && e.preventDefault();
+
+        // Hide main screen and show confirm screen
+        mainScreen.style.display = 'none';
+        confirmScreen.style.backgroundImage = `url('${confirmImage.src}')`;
+        confirmationText.textContent = "¡Yo sabía que dirías que Sí a la primera! Nos vamos a arrunchar muy pronto. 🥰";
+
+        confirmScreen.style.display = 'flex';
+        confirmScreen.focus();
+      }
+
+      // Keyboard accessibility for No button (Enter / Space moves it)
+      function noBtnKeyHandler(e){
+        if(e.key === 'Enter' || e.key === ' '){
+          e.preventDefault();
+          handleReject(e);
+        }
+      }
+
+      // Ensure yesBtn responds to Enter/Space as accept
+      function yesBtnKeyHandler(e){
+        if(e.key === 'Enter' || e.key === ' '){
+          e.preventDefault();
+          handleAccept(e);
+        }
+      }
+
+      // Touch support: on touchstart move the button (avoid relying on mouseover)
+      function noBtnTouchHandler(e){
+        e.preventDefault();
+        handleReject(e);
+      }
+
+      // init
+      document.addEventListener('DOMContentLoaded', function(){
+        initialPositionNoBtn();
+
+        // Event listeners (no inline attributes)
+        noBtn.addEventListener('click', handleReject);
+        noBtn.addEventListener('keydown', noBtnKeyHandler);
+        noBtn.addEventListener('touchstart', noBtnTouchHandler, {passive:false});
+
+        yesBtn.addEventListener('click', handleAccept);
+        yesBtn.addEventListener('keydown', yesBtnKeyHandler);
+
+        // Recompute position on resize
+        window.addEventListener('resize', function(){
+          // Reset scale and remove grow class on resize small->large transitions
+          yesBtn.style.setProperty('--scale','1');
+          yesBtn.classList.remove('grow');
+          currentScale = 1;
+          initialPositionNoBtn();
+        });
+      });
+
+      // Expose small helpers for debugging (optional)
+      window.__arrunchar_helpers = {
+        moveButton: () => moveButtonSafely(noBtn),
+        resetScale: () => { currentScale = 1; yesBtn.style.setProperty('--scale','1'); yesBtn.classList.remove('grow'); }
+      };
+    })();
+  </script>
+</body>
+</html>
